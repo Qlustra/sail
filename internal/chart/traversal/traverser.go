@@ -17,6 +17,7 @@ type spotToken struct {
 	markerPointer any
 	lane          *declarations.LaneCarrier
 	spot          *declarations.Spot
+	location      *values.ChartLocation
 	chartIndex    []int
 }
 
@@ -107,7 +108,7 @@ func getBodySpotTokens(hostMarker *capture.StructValueInterrogator, lanes []*dec
 				if location == nil {
 					continue
 				}
-				t := spotToken{markerValue: markerValue, markerPointer: markerPointer, lane: lane, spot: spot}
+				t := spotToken{markerValue: markerValue, markerPointer: markerPointer, lane: lane, spot: spot, location: location}
 				if chartOrder {
 					t.chartIndex = location.Index()
 				}

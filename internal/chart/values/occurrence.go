@@ -23,6 +23,14 @@ func (l ChartLocation) ChartType() *capture.TypeInterrogator {
 // Index returns a copy of the root-relative field index path.
 func (l ChartLocation) Index() []int { return append([]int(nil), l.index...) }
 
+// CloneLocation returns an independent copy of l, or nil if l is nil.
+func CloneLocation(l *ChartLocation) *ChartLocation {
+	if l == nil {
+		return nil
+	}
+	return &ChartLocation{chartType: l.ChartType(), index: l.Index()}
+}
+
 // Resolve captures the actual field in a supplied live Chart. The instance must
 // be a non-nil pointer to the exact recorded root type; no value is copied or
 // constructed. The returned handle references that live field for its lifetime.
