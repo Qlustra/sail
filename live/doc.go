@@ -1,5 +1,7 @@
-// Package live provides selectors, boolean conditions, rules, and encounters
-// for live Chart exploration via (*sail.Navigator[L]).Explore.
+// Package live provides typed live Chart access over populated Sail models:
+// selectors, boolean conditions, rules, and encounters for whole-tree
+// exploration via (*sail.Navigator[L]).Explore, and [ResolveField] for
+// resolving an individual populated [Occurrence] against a live Chart.
 //
 // Selectors in this package are strictly for Explore and stay separate from
 // sail.Select, which operates only on populated Legend tokens in Survey,

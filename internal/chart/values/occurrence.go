@@ -50,13 +50,28 @@ func (o Occurrence) Present() bool { return o.location != nil }
 
 func (o Occurrence) storedLocation() *ChartLocation { return o.location }
 
+// OccurrenceWitness is implemented only by embedded Occurrence cells (i.e.
+// legend.Region and legend.Landmark). It is sealed by its unexported method.
+type OccurrenceWitness interface {
+	storedLocation() *ChartLocation
+}
+
 // StoredLocation reads the marker cell, not an application method with the
 // same name as a public reader. A nil location denotes an absent occurrence.
-func StoredLocation(token any) (*ChartLocation, bool) {
-	o, ok := token.(interface{ storedLocation() *ChartLocation })
+func StoredLocation(token any) (location *ChartLocation, ok bool) {
+	if inspect.IsNil(token) {
+		return nil, false
+	}
+	o, ok := token.(OccurrenceWitness)
 	if !ok {
 		return nil, false
 	}
+	defer func() {
+		if recover() != nil {
+			location = nil
+			ok = false
+		}
+	}()
 	return o.storedLocation(), true
 }
 
