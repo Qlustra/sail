@@ -72,3 +72,29 @@ func TestPublicAPIExplore(t *testing.T) {
 		t.Fatal("expected non-nil *sail.ChartLocation from live.Encounter.Location()")
 	}
 }
+
+func TestPublicAPIResolveField(t *testing.T) {
+	nav, err := sail.Compile[apiExploreLegend]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := nav.Build[apiExploreChart]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	chart := &apiExploreChart{}
+	var marker live.Occurrence = &model.Body.Items[0]
+
+	counter, ok, err := live.ResolveField[apiCounter](marker, chart)
+	if err != nil || !ok {
+		t.Fatalf("live.ResolveField[apiCounter] = (%v, %v, %v), want ok", counter, ok, err)
+	}
+	counter.Inc()
+	if chart.Alpha.Count != 1 {
+		t.Fatalf("chart.Alpha.Count = %d, want 1", chart.Alpha.Count)
+	}
+
+	if _, ok, err := live.ResolveField[*string](marker, chart); err != nil || ok {
+		t.Fatalf("live.ResolveField[*string] = (_, %v, %v), want (false, nil)", ok, err)
+	}
+}

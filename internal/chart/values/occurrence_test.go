@@ -128,3 +128,49 @@ func TestOccurrencePublicSurface(t *testing.T) {
 		}
 	}
 }
+
+func TestStoredLocationSafetyAndSealing(t *testing.T) {
+	root := capture.Type[recipeRoot]()
+	var region authoredRegion
+	var landmark authoredLandmark
+
+	if loc, ok := values.StoredLocation(&region); !ok || loc != nil {
+		t.Fatalf("unpopulated Region: got (%v, %v), want (nil, true)", loc, ok)
+	}
+	if loc, ok := values.StoredLocation(landmark); !ok || loc != nil {
+		t.Fatalf("unpopulated Landmark value: got (%v, %v), want (nil, true)", loc, ok)
+	}
+
+	if check := values.RecordOccurrence(&region, root, []int{2, 1}); !check.OK() {
+		t.Fatal(check)
+	}
+	if loc, ok := values.StoredLocation(&region); !ok || loc == nil || !reflect.DeepEqual(loc.Index(), []int{2, 1}) {
+		t.Fatalf("populated Region pointer: got (%v, %v)", loc, ok)
+	}
+	if loc, ok := values.StoredLocation(region); !ok || loc == nil || !reflect.DeepEqual(loc.Index(), []int{2, 1}) {
+		t.Fatalf("populated Region value: got (%v, %v)", loc, ok)
+	}
+
+	var nilRegion *authoredRegion
+	var nilLandmark *authoredLandmark
+	invalid := []any{
+		nil,
+		nilRegion,
+		nilLandmark,
+		brokenRegion{},
+		&brokenRegion{},
+		&legend.Legend{},
+		&legend.Lane{},
+		&legend.Feature{},
+		&legend.Qualifier{},
+		&legend.Barrel[int, any]{},
+		&values.ChartLocation{},
+		values.ChartLocation{},
+		new(int),
+	}
+	for _, candidate := range invalid {
+		if loc, ok := values.StoredLocation(candidate); ok || loc != nil {
+			t.Fatalf("StoredLocation(%T) = (%v, %v), want (nil, false)", candidate, loc, ok)
+		}
+	}
+}
