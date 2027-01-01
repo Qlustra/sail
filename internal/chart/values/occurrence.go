@@ -1,6 +1,8 @@
 package values
 
 import (
+	"strings"
+
 	"github.com/qlustra/intel/capture"
 	"github.com/qlustra/intel/inspect"
 	"github.com/qlustra/intel/logic"
@@ -29,6 +31,47 @@ func CloneLocation(l *ChartLocation) *ChartLocation {
 		return nil
 	}
 	return &ChartLocation{chartType: l.ChartType(), index: l.Index()}
+}
+
+func (l *ChartLocation) resolveFieldType() (capture.ResolvedField, logic.Check) {
+	if l == nil || l.chartType == nil || len(l.index) == 0 {
+		return capture.ResolvedField{}, logic.Nope("recipe_location_unavailable", "no Chart location was recorded")
+	}
+	return capture.ResolveFieldType(l.chartType, l.index)
+}
+
+// FieldType returns Intel's TypeInterrogator for the Chart field identified by
+// this location, without constructing or requiring a live Chart instance.
+// Terminal pointer fields are preserved as-is.
+func (l *ChartLocation) FieldType() (*capture.TypeInterrogator, logic.Check) {
+	resolved, check := l.resolveFieldType()
+	if !check.OK() {
+		return nil, check
+	}
+	return resolved.Type, logic.Ok()
+}
+
+// FieldNames returns an independent slice of Go struct field names along this
+// location's index path from the Chart root (for example,
+// []string{"Main", "Branch", "Files"}). Promoted fields include their
+// embedding step names, matching Index.
+func (l *ChartLocation) FieldNames() ([]string, logic.Check) {
+	resolved, check := l.resolveFieldType()
+	if !check.OK() {
+		return nil, check
+	}
+	return resolved.Names, logic.Ok()
+}
+
+// FieldPath returns FieldNames joined with "." (for example,
+// "Main.Branch.Files"), or an empty string with a failed check if the location
+// is invalid.
+func (l *ChartLocation) FieldPath() (string, logic.Check) {
+	names, check := l.FieldNames()
+	if !check.OK() {
+		return "", check
+	}
+	return strings.Join(names, "."), logic.Ok()
 }
 
 // Resolve captures the actual field in a supplied live Chart. The instance must

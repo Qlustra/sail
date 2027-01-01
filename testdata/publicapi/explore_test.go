@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/qlustra/sail"
@@ -35,6 +36,7 @@ func (f *apiLiveField) Inc() { f.Count++ }
 
 type apiExploreChart struct {
 	Alpha apiLiveField `api:"item" name:"alpha"`
+	Tags  []string     `api:"item" name:"tags"`
 }
 
 func TestPublicAPIExplore(t *testing.T) {
@@ -96,5 +98,68 @@ func TestPublicAPIResolveField(t *testing.T) {
 
 	if _, ok, err := live.ResolveField[*string](marker, chart); err != nil || ok {
 		t.Fatalf("live.ResolveField[*string] = (_, %v, %v), want (false, nil)", ok, err)
+	}
+}
+
+func TestPublicAPIChartLocationIntrospection(t *testing.T) {
+	nav, err := sail.Compile[apiExploreLegend]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := nav.Build[apiExploreChart]()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	loc, check := model.Body.Items[1].ChartLocation()
+	if !check.OK() || loc == nil {
+		t.Fatalf("ChartLocation failed: %v", check)
+	}
+	fieldType, check := loc.FieldType()
+	if !check.OK() || fieldType.CapturedType() != reflect.TypeFor[[]string]() {
+		t.Fatalf("FieldType = (%v, %v), want []string", fieldType, check)
+	}
+	names, check := loc.FieldNames()
+	if !check.OK() || !reflect.DeepEqual(names, []string{"Tags"}) {
+		t.Fatalf("FieldNames = (%v, %v), want [Tags]", names, check)
+	}
+	path, check := loc.FieldPath()
+	if !check.OK() || path != "Tags" {
+		t.Fatalf("FieldPath = (%q, %v), want %q", path, check, "Tags")
+	}
+}
+
+func TestPublicAPIResolveValue(t *testing.T) {
+	nav, err := sail.Compile[apiExploreLegend]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := nav.Build[apiExploreChart]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	chart := &apiExploreChart{Tags: []string{"old"}}
+	var marker live.Occurrence = &model.Body.Items[1]
+
+	val, err := live.ResolveValue(marker, chart)
+	if err != nil {
+		t.Fatalf("live.ResolveValue failed: %v", err)
+	}
+	slice, check := val.AsSlice()
+	if !check.OK() {
+		t.Fatalf("AsSlice failed: %v", check)
+	}
+	if check := slice.Clear(); !check.OK() {
+		t.Fatalf("Clear failed: %v", check)
+	}
+	elem, check := slice.AppendZero()
+	if !check.OK() {
+		t.Fatalf("AppendZero failed: %v", check)
+	}
+	if check := elem.SetString("fresh"); !check.OK() {
+		t.Fatalf("SetString failed: %v", check)
+	}
+	if !reflect.DeepEqual(chart.Tags, []string{"fresh"}) {
+		t.Fatalf("chart.Tags = %v, want [fresh]", chart.Tags)
 	}
 }

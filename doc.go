@@ -7,7 +7,9 @@
 // Use [Compile] to obtain a Navigator. Build or Populate a Legend, then use
 // Survey to visit its occurrences, Next to select one immediate occurrence, or
 // a prepared Course to find complete routes. These operations work on the
-// populated model, not a live Chart. Use Explore or [github.com/qlustra/sail/live.ResolveField]
-// for typed live Chart access, or resolve a token's [ChartLocation] directly
-// when low-level Intel field interrogation is needed.
+// populated model, not a live Chart. Use Explore,
+// [github.com/qlustra/sail/live.ResolveField], or
+// [github.com/qlustra/sail/live.ResolveValue] for live Chart access, or inspect
+// and resolve a token's [ChartLocation] directly for static field metadata or
+// low-level Intel field interrogation.
 package sail
