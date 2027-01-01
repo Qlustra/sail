@@ -174,3 +174,69 @@ func TestStoredLocationSafetyAndSealing(t *testing.T) {
 		}
 	}
 }
+
+type embeddedPointerStep struct {
+	PtrLeaf *string
+}
+
+type staticIntrospectionRoot struct {
+	Ignored int
+	*embeddedPointerStep
+	Nested struct {
+		Count int
+	}
+}
+
+func TestChartLocationStaticFieldIntrospection(t *testing.T) {
+	var region authoredRegion
+	root := capture.Type[staticIntrospectionRoot]()
+
+	// Intermediate pointer embedding + terminal pointer field preserved as-is.
+	if check := values.RecordOccurrence(&region, root, []int{1, 0}); !check.OK() {
+		t.Fatal(check)
+	}
+	loc, check := region.ChartLocation()
+	if !check.OK() || loc == nil {
+		t.Fatal(check)
+	}
+
+	fieldType, check := loc.FieldType()
+	if !check.OK() || fieldType == nil || fieldType.CapturedType() != reflect.TypeFor[*string]() {
+		t.Fatalf("FieldType = (%v, %v), want *string", fieldType, check)
+	}
+	names, check := loc.FieldNames()
+	if !check.OK() || !reflect.DeepEqual(names, []string{"embeddedPointerStep", "PtrLeaf"}) {
+		t.Fatalf("FieldNames = (%v, %v), want [embeddedPointerStep PtrLeaf]", names, check)
+	}
+	path, check := loc.FieldPath()
+	if !check.OK() || path != "embeddedPointerStep.PtrLeaf" {
+		t.Fatalf("FieldPath = (%q, %v), want %q", path, check, "embeddedPointerStep.PtrLeaf")
+	}
+
+	// Mutating returned values must not affect subsequent calls.
+	names[0] = "mutated"
+	fieldType.TypeInspector = capture.Type[int]().TypeInspector
+	fieldType2, check := loc.FieldType()
+	if !check.OK() || fieldType2.CapturedType() != reflect.TypeFor[*string]() {
+		t.Fatalf("FieldType mutated across calls: (%v, %v)", fieldType2, check)
+	}
+	names2, check := loc.FieldNames()
+	if !check.OK() || !reflect.DeepEqual(names2, []string{"embeddedPointerStep", "PtrLeaf"}) {
+		t.Fatalf("FieldNames mutated across calls: (%v, %v)", names2, check)
+	}
+
+	// Nil and zero locations fail with recipe_location_unavailable.
+	var zero values.ChartLocation
+	var nilLoc *values.ChartLocation
+	for _, unavailable := range []*values.ChartLocation{&zero, nilLoc} {
+		if ft, c := unavailable.FieldType(); c.OK() || ft != nil || c.Code != "recipe_location_unavailable" {
+			t.Fatalf("FieldType on unavailable location = (%v, %v)", ft, c)
+		}
+		if fn, c := unavailable.FieldNames(); c.OK() || fn != nil || c.Code != "recipe_location_unavailable" {
+			t.Fatalf("FieldNames on unavailable location = (%v, %v)", fn, c)
+		}
+		if fp, c := unavailable.FieldPath(); c.OK() || fp != "" || c.Code != "recipe_location_unavailable" {
+			t.Fatalf("FieldPath on unavailable location = (%q, %v)", fp, c)
+		}
+	}
+}

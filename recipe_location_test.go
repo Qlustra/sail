@@ -193,7 +193,19 @@ func TestChartLocationUnavailable(t *testing.T) {
 	for _, location := range []*sail.ChartLocation{&zero, nilLocation} {
 		field, check := location.Resolve(&locationRecipe{})
 		if check.OK() || field != nil || !strings.Contains(check.Why(), "location") {
-			t.Fatalf("unavailable location: %v", check)
+			t.Fatalf("unavailable location Resolve: %v", check)
+		}
+		ft, check := location.FieldType()
+		if check.OK() || ft != nil || check.Code != "recipe_location_unavailable" {
+			t.Fatalf("unavailable location FieldType: (%v, %v)", ft, check)
+		}
+		fn, check := location.FieldNames()
+		if check.OK() || fn != nil || check.Code != "recipe_location_unavailable" {
+			t.Fatalf("unavailable location FieldNames: (%v, %v)", fn, check)
+		}
+		fp, check := location.FieldPath()
+		if check.OK() || fp != "" || check.Code != "recipe_location_unavailable" {
+			t.Fatalf("unavailable location FieldPath: (%q, %v)", fp, check)
 		}
 	}
 	chart, err := sail.Compile[locationLegend]()
@@ -262,5 +274,101 @@ func TestChartLocationConcurrentIndependentCharts(t *testing.T) {
 	}
 }
 
-// Assert the public resolver returns Intel's existing checked handle.
-var _ func(*sail.ChartLocation, any) (*capture.ValueInterrogator, logic.Check) = (*sail.ChartLocation).Resolve
+type staticDefinedCount int
+
+type staticPromotedMixin struct {
+	Ignored  int
+	Promoted []string `st:"leaf" name:"promoted"`
+}
+
+type staticBranch struct {
+	Ignored int
+	Count   staticDefinedCount `st:"leaf" name:"count"`
+	Enabled bool               `st:"leaf" name:"enabled"`
+}
+
+type staticIntrospectLegend struct {
+	legend.Legend `sail:"legend" mark:"st"`
+	Items         staticIntrospectLane `sail:"lane"`
+}
+
+type staticIntrospectLane struct {
+	legend.Lane
+	Branches []staticIntrospectRegion `sail:"spot" spot:"multi"`
+	Leaves   []staticIntrospectLeaf   `sail:"spot" spot:"multi"`
+}
+
+type staticIntrospectRegion struct {
+	legend.Region `sail:"region" family:"branch"`
+	Name          legend.Feature       `sail:"feature" symbol:"name"`
+	Items         staticIntrospectLane `sail:"lane"`
+}
+
+type staticIntrospectLeaf struct {
+	legend.Landmark `sail:"landmark" family:"leaf"`
+	Name            legend.Feature `sail:"feature" symbol:"name"`
+}
+
+type staticIntrospectChart struct {
+	Ignored string
+	Direct  string `st:"leaf" name:"direct"`
+	staticPromotedMixin
+	Main staticBranch `st:"branch" name:"main"`
+}
+
+func TestChartLocationStaticIntrospection(t *testing.T) {
+	nav, err := sail.Compile[staticIntrospectLegend]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := nav.Build[staticIntrospectChart]()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertStatic := func(item occurrenceReader, wantType reflect.Type, wantNames []string, wantPath string) {
+		t.Helper()
+		loc := locationFor(t, item)
+		ft, check := loc.FieldType()
+		if !check.OK() || ft == nil || ft.CapturedType() != wantType {
+			t.Fatalf("FieldType = (%v, %v), want %v", ft, check, wantType)
+		}
+		names, check := loc.FieldNames()
+		if !check.OK() || !reflect.DeepEqual(names, wantNames) {
+			t.Fatalf("FieldNames = (%v, %v), want %v", names, check, wantNames)
+		}
+		path, check := loc.FieldPath()
+		if !check.OK() || path != wantPath {
+			t.Fatalf("FieldPath = (%q, %v), want %q", path, check, wantPath)
+		}
+		// Mutating returned slice must not affect subsequent calls.
+		names[0] = "corrupted"
+		namesAgain, check := loc.FieldNames()
+		if !check.OK() || !reflect.DeepEqual(namesAgain, wantNames) {
+			t.Fatalf("FieldNames mutated: got %v, want %v", namesAgain, wantNames)
+		}
+	}
+
+	if len(model.Items.Leaves) != 2 || len(model.Items.Branches) != 1 || len(model.Items.Branches[0].Items.Leaves) != 2 {
+		t.Fatalf("unexpected populated model shape: leaves=%d branches=%d", len(model.Items.Leaves), len(model.Items.Branches))
+	}
+
+	// Direct primitive field.
+	assertStatic(model.Items.Leaves[0], reflect.TypeFor[string](), []string{"Direct"}, "Direct")
+	// Embedded/promoted slice field includes embedding step name.
+	assertStatic(model.Items.Leaves[1], reflect.TypeFor[[]string](), []string{"staticPromotedMixin", "Promoted"}, "staticPromotedMixin.Promoted")
+	// Nested Region struct field.
+	assertStatic(model.Items.Branches[0], reflect.TypeFor[staticBranch](), []string{"Main"}, "Main")
+	// Nested defined-type field.
+	assertStatic(model.Items.Branches[0].Items.Leaves[0], reflect.TypeFor[staticDefinedCount](), []string{"Main", "Count"}, "Main.Count")
+	// Nested bool primitive field.
+	assertStatic(model.Items.Branches[0].Items.Leaves[1], reflect.TypeFor[bool](), []string{"Main", "Enabled"}, "Main.Enabled")
+}
+
+// Assert the public resolver and static introspection methods match Intel's checked contracts.
+var (
+	_ func(*sail.ChartLocation, any) (*capture.ValueInterrogator, logic.Check) = (*sail.ChartLocation).Resolve
+	_ func(*sail.ChartLocation) (*capture.TypeInterrogator, logic.Check)       = (*sail.ChartLocation).FieldType
+	_ func(*sail.ChartLocation) ([]string, logic.Check)                        = (*sail.ChartLocation).FieldNames
+	_ func(*sail.ChartLocation) (string, logic.Check)                          = (*sail.ChartLocation).FieldPath
+)

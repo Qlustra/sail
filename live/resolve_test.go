@@ -80,14 +80,18 @@ type promotedFields struct {
 	Promoted cmdNode `rf:"leaf" name:"promoted"`
 }
 
+type resolveDefinedJobs int
+
 type resolveChart struct {
 	Ignored string
 	promotedFields
 	Sub struct {
 		Child cmdNode `rf:"leaf" name:"child"`
 	} `rf:"group" name:"sub"`
-	Plain plainNode `rf:"leaf" name:"plain"`
-	Text  string    `rf:"leaf" name:"text"`
+	Plain plainNode          `rf:"leaf" name:"plain"`
+	Text  string             `rf:"leaf" name:"text"`
+	Jobs  resolveDefinedJobs `rf:"leaf" name:"jobs"`
+	Files []string           `rf:"leaf" name:"files"`
 }
 
 type otherResolveChart resolveChart
@@ -377,4 +381,222 @@ func TestOccurrenceSealedToRegionAndLandmark(t *testing.T) {
 			t.Fatalf("%T unexpectedly implements live.Occurrence", v)
 		}
 	}
+}
+
+func TestResolveValueSuccessAndMutation(t *testing.T) {
+	nav, err := sail.Compile[resolveLegend]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := nav.Build[resolveChart]()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	chartA := &resolveChart{
+		Ignored:        "untouched",
+		promotedFields: promotedFields{Promoted: cmdNode{Tag: "A-prom"}},
+		Plain:          plainNode{Value: "A-plain"},
+		Text:           "initial",
+		Jobs:           2,
+		Files:          []string{"old-a", "old-b"},
+	}
+	chartA.Sub.Child.Tag = "A-child"
+
+	chartB := &resolveChart{
+		promotedFields: promotedFields{Promoted: cmdNode{Tag: "B-prom"}},
+		Text:           "initial-B",
+		Jobs:           1,
+		Files:          []string{"keep-b"},
+	}
+
+	findLeaf := func(path ...string) *resolveLeaf {
+		t.Helper()
+		plot := nav.PlotCourse()
+		for _, g := range path[:len(path)-1] {
+			plot.Waypoint(sail.Select(func(r *resolveGroup) bool { return r.Name.Get() == g }))
+		}
+		last := path[len(path)-1]
+		plot.Waypoint(sail.Select(func(l *resolveLeaf) bool { return l.Name.Get() == last }))
+		course, err := plot.Prepare()
+		if err != nil {
+			t.Fatal(err)
+		}
+		route, err := course.RequireOneRoute(model, sail.ChartOrder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return route[len(route)-1].(*resolveLeaf)
+	}
+
+	promotedLeaf := findLeaf("promoted")
+	childLeaf := findLeaf("sub", "child")
+	textLeaf := findLeaf("text")
+	jobsLeaf := findLeaf("jobs")
+	filesLeaf := findLeaf("files")
+	subGroup := &model.Main.Groups[0]
+
+	// Struct field resolved via Route element and mutated through Address.
+	promVal, err := live.ResolveValue(promotedLeaf, chartA)
+	if err != nil || promVal == nil {
+		t.Fatalf("ResolveValue(promotedLeaf, chartA) = (%v, %v)", promVal, err)
+	}
+	promAddr, check := promVal.Address()
+	if !check.OK() {
+		t.Fatal(check)
+	}
+	promAddr.(*cmdNode).Run("val-A")
+	if chartA.Promoted.Ran != "val-A" || chartB.Promoted.Ran != "" {
+		t.Fatalf("unexpected mutation: A=%q B=%q", chartA.Promoted.Ran, chartB.Promoted.Ran)
+	}
+
+	// Same marker passed by value resolves against a second independent Chart.
+	promValB, err := live.ResolveValue(*promotedLeaf, chartB)
+	if err != nil {
+		t.Fatalf("ResolveValue(*promotedLeaf, chartB) error: %v", err)
+	}
+	promAddrB, check := promValB.Address()
+	if !check.OK() {
+		t.Fatal(check)
+	}
+	promAddrB.(*cmdNode).Run("val-B")
+	if chartA.Promoted.Ran != "val-A" || chartB.Promoted.Ran != "val-B" {
+		t.Fatalf("chart isolation broken: A=%q B=%q", chartA.Promoted.Ran, chartB.Promoted.Ran)
+	}
+
+	// Primitive field written via checked SetString.
+	textVal, err := live.ResolveValue(textLeaf, chartA)
+	if err != nil {
+		t.Fatalf("ResolveValue(textLeaf) error: %v", err)
+	}
+	if check := textVal.SetString("updated"); !check.OK() {
+		t.Fatal(check)
+	}
+	if chartA.Text != "updated" || chartB.Text != "initial-B" {
+		t.Fatalf("Text = A:%q B:%q", chartA.Text, chartB.Text)
+	}
+
+	// Defined-type primitive field written via SetInt.
+	jobsVal, err := live.ResolveValue(jobsLeaf, chartA)
+	if err != nil {
+		t.Fatalf("ResolveValue(jobsLeaf) error: %v", err)
+	}
+	if check := jobsVal.SetInt(8); !check.OK() {
+		t.Fatal(check)
+	}
+	if chartA.Jobs != 8 || chartB.Jobs != 1 {
+		t.Fatalf("Jobs = A:%d B:%d", chartA.Jobs, chartB.Jobs)
+	}
+
+	// Slice field cleared and grown via AsSlice().Clear() + AppendZero().
+	filesVal, err := live.ResolveValue(filesLeaf, chartA)
+	if err != nil {
+		t.Fatalf("ResolveValue(filesLeaf) error: %v", err)
+	}
+	sliceVal, check := filesVal.AsSlice()
+	if !check.OK() {
+		t.Fatal(check)
+	}
+	if check := sliceVal.Clear(); !check.OK() {
+		t.Fatal(check)
+	}
+	for _, name := range []string{"alpha.go", "beta.go"} {
+		elem, check := sliceVal.AppendZero()
+		if !check.OK() {
+			t.Fatal(check)
+		}
+		if check := elem.SetString(name); !check.OK() {
+			t.Fatal(check)
+		}
+	}
+	if !reflect.DeepEqual(chartA.Files, []string{"alpha.go", "beta.go"}) {
+		t.Fatalf("chartA.Files = %v, want [alpha.go beta.go]", chartA.Files)
+	}
+	if !reflect.DeepEqual(chartB.Files, []string{"keep-b"}) {
+		t.Fatalf("chartB.Files mutated: %v", chartB.Files)
+	}
+
+	// Region and nested child resolve cleanly via AsStruct().
+	subVal, err := live.ResolveValue(subGroup, chartA)
+	if err != nil {
+		t.Fatalf("ResolveValue(subGroup) error: %v", err)
+	}
+	subAddr, check := subVal.Address()
+	if !check.OK() || subAddr != &chartA.Sub {
+		t.Fatalf("subGroup address = (%p, %v), want %p", subAddr, check, &chartA.Sub)
+	}
+	childVal, err := live.ResolveValue(childLeaf, chartA)
+	if err != nil {
+		t.Fatalf("ResolveValue(childLeaf) error: %v", err)
+	}
+	if _, check := childVal.AsStruct(); !check.OK() {
+		t.Fatalf("childLeaf AsStruct failed: %v", check)
+	}
+}
+
+func TestResolveValueErrors(t *testing.T) {
+	nav, err := sail.Compile[resolveLegend]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := nav.Build[resolveChart]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	chart := &resolveChart{}
+	validLeaf := &model.Main.Leaves[0]
+
+	var nilGroup *resolveGroup
+	var nilLeaf *resolveLeaf
+	var zeroGroup resolveGroup
+	var zeroLeaf resolveLeaf
+
+	t.Run("invalid or absent markers", func(t *testing.T) {
+		markers := []struct {
+			name   string
+			marker live.Occurrence
+		}{
+			{"untyped nil", nil},
+			{"typed nil Region", nilGroup},
+			{"typed nil Landmark", nilLeaf},
+			{"nil embedded *legend.Region value", brokenEmbedRegion{}},
+			{"nil embedded *legend.Region pointer", &brokenEmbedRegion{}},
+			{"nil embedded *legend.Landmark value", brokenEmbedLandmark{}},
+			{"unpopulated Region", &zeroGroup},
+			{"unpopulated Landmark", &zeroLeaf},
+			{"omitted optional single Spot", &model.Main.Optional},
+		}
+		for _, tc := range markers {
+			t.Run(tc.name, func(t *testing.T) {
+				got, err := live.ResolveValue(tc.marker, chart)
+				if err == nil || got != nil {
+					t.Fatalf("ResolveValue(%s) = (%v, %v), want error", tc.name, got, err)
+				}
+			})
+		}
+	})
+
+	t.Run("invalid live charts", func(t *testing.T) {
+		var nilChart *resolveChart
+		other := otherResolveChart{}
+		chartPtr := chart
+		charts := []struct {
+			name  string
+			chart any
+		}{
+			{"nil", nil},
+			{"typed nil pointer", nilChart},
+			{"struct value", resolveChart{}},
+			{"double pointer", &chartPtr},
+			{"different named struct with same layout", &other},
+		}
+		for _, tc := range charts {
+			t.Run(tc.name, func(t *testing.T) {
+				got, err := live.ResolveValue(validLeaf, tc.chart)
+				if err == nil || got != nil {
+					t.Fatalf("ResolveValue(chart=%s) = (%v, %v), want error", tc.name, got, err)
+				}
+			})
+		}
+	})
 }
